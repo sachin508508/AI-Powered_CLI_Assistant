@@ -1,8 +1,9 @@
 from openai import _exceptions
 from dotenv import load_dotenv
-from tools import tools, tool_register
-from config import model, model_name
+from tools import tools, tool_register, validate_tool_arguments
+from config import model, model_name, MAX_LLM_CALL, MAX_TOOL_CALL
 from json import loads, dumps, JSONDecodeError
+from copy import deepcopy
 import sys
 
 load_dotenv()
@@ -10,17 +11,19 @@ load_dotenv()
 def get_response(conversation):
     llm_call_count = 0
     tool_call_count = 0
+    force_final_response = False
     tool_limit_instruction_added = False
     if model is None:
         print("Bot: LLM Client Initialization failed. Try again later.")
         sys.exit(1)
     response = "Unable to generate a final response."
-    request_message = list(conversation)
+    request_message = deepcopy(conversation)
 
-    while llm_call_count < 5:
+    while llm_call_count < MAX_LLM_CALL:
         try:
-            if llm_call_count == 4:
-                request_message.append({"role": "system", "content": "This is the final llm call for the user query, so give a final response with whatever done and ask the user to type continue to continue from where things left. dont make any tool call at this final response, just provide the final response with the available content."})
+            is_final_llm_call = (llm_call_count == MAX_LLM_CALL - 1) or force_final_response
+            if is_final_llm_call:
+                request_message.append({"role": "system", "content": "This is the final llm call for the user query, so give a final response with available information and ask the user to type 'continue' to continue from where things left."})
             if tool_call_count == 2 and not tool_limit_instruction_added:
                 request_message.append({"role": "system", "content": "Only one more tool call can be called for this user query. So make sure to use tool call only once and then create a final response for the query. If it requires more, ask the user to say continue in next query."})
                 tool_limit_instruction_added = True
@@ -29,7 +32,7 @@ def get_response(conversation):
                         model=model_name,
                         messages= request_message,
                         tools= tools,
-                        tool_choice="none" if llm_call_count == 4 else "auto",
+                        tool_choice="none" if is_final_llm_call else "auto",
                         extra_body={"thinking": {"type": "disabled"}},
                         #timeout=45.0
                         #reasoning_effort="low"
@@ -40,9 +43,14 @@ def get_response(conversation):
             model_tools = model_message.tool_calls
             model_response = {"role": "assistant", "content": model_message.content}
             if not model_tools:
-                response = model_message.content
-                if response is None:
-                    response = "Response not generated"
+                response = model_message.content or "Response not generated"
+
+                final_message = {
+                    "role": "assistant", 
+                    "content": response
+                }
+                conversation.append(deepcopy(final_message))
+                request_message.append(final_message)
                 break
             else:
                 model_response["tool_calls"] = [
@@ -55,25 +63,33 @@ def get_response(conversation):
                         }
                     } for toolcall in model_tools
                 ]
-                conversation.append(model_response)
+                conversation.append(deepcopy(model_response))
                 request_message.append(model_response)
             
             for tool_call in model_tools:
-                tool_call_count += 1
                 function_name = tool_call.function.name
-                if tool_call_count > 3:
+                if is_final_llm_call:
+                    tool_result = {"error": "Tool execution is disabled for the final LLM call."}
+                elif tool_call_count >= MAX_TOOL_CALL:
+                    force_final_response = True
                     tool_result = {"error": "Tool execution limit reached. Tool execution skipped."}
                 else:
                     try:
                         function_arguments = loads(tool_call.function.arguments)
                         if not isinstance(function_arguments, dict):
                             tool_result = {"error": "Tool arguments must be a JSON object."}
-                        elif function_name in tool_register:     
-                            tool_result = tool_register[function_name](**function_arguments)
-                        else:
+                        elif function_name not in tool_register:   
                             tool_result = {
                                 "error": f"Tool {function_name} is not implemented yet!"
-                            }
+                            } 
+                        else:
+                            validation_error = validate_tool_arguments(function_name, function_arguments)
+                            if validation_error:
+                                tool_result = validation_error
+                            else:
+                                tool_call_count += 1
+                                tool_function = tool_register[function_name]
+                                tool_result = tool_function(**function_arguments)
 
                                                 
                     except JSONDecodeError:
@@ -91,43 +107,44 @@ def get_response(conversation):
                 
                 request_message.append(tool_response)
 
-                conversation.append(tool_response)
+                conversation.append(deepcopy(tool_response))
 
         except _exceptions.AuthenticationError:
-            return "Invalid API Key! Check the API key."
+            return save_assistant_response(conversation, "Invalid API Key! Check the API key.")
 
         except _exceptions.PermissionDeniedError:
-            return "Access Denied! Check the access permission."
+            return save_assistant_response(conversation, "Access Denied! Check the access permission.")
 
         except _exceptions.RateLimitError:
-            return "Rate Limit Exceeded! Retry after waiting some time."
+            return save_assistant_response(conversation, "Rate Limit Exceeded! Retry after waiting some time.")
 
         except _exceptions.BadRequestError:
-            return "Invalid request parameter or payload! Check and provide valid request."
+            return save_assistant_response(conversation, "Invalid request parameter or payload! Check and provide valid request.")
 
         except _exceptions.NotFoundError:
-            return "Incorrect endpoint or Model name! Check the endpoint/model configurations."
+            return save_assistant_response(conversation, "Incorrect endpoint or Model name! Check the endpoint/model configurations.")
 
         except _exceptions.APITimeoutError:
-            return "Request Timeout! Retry again."
+            return save_assistant_response(conversation, "Request Timeout! Retry again.")
 
         except _exceptions.APIConnectionError:
-            return "Connection Issue! Check the API and network configurations and Retry later."
+            return save_assistant_response(conversation, "Connection Issue! Check the API and network configurations and Retry later.")
 
         except _exceptions.InternalServerError:
-            return "Error occurred in Server! Retry later."
+            return save_assistant_response(conversation, "Error occurred in Server! Retry later.")
 
         except _exceptions.UnprocessableEntityError:
-            return "Some unexpected format error occurred. Retry later."
+            return save_assistant_response(conversation, "Some unexpected format error occurred. Retry later.")
             
         except Exception:
-            return "Unexpected error occured at API client! Retry later."
+            return save_assistant_response(conversation, "Unexpected error occured at API client! Retry later.")
 
         
+    return save_assistant_response(conversation, response)
+
+def save_assistant_response(conversation, response):
+    conversation.append({
+        "role": "assistant",
+        "content": response
+    })
     return response
-
-
-# # Below code for Testing purpose only.
-# user_query = input("You: ")
-# final_response = get_response(user_query)
-# print(f"\n\n\nBot: {final_response}")
