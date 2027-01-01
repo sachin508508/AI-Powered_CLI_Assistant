@@ -1,11 +1,9 @@
 from typing import Dict, Callable
 import requests
-from dotenv import load_dotenv
 from config import weatherapi_key, MAX_VALUE
 from math import isfinite
 from jsonschema import validate, ValidationError, SchemaError
 
-load_dotenv()
 
 
 """
@@ -28,11 +26,8 @@ def calculator(operation: str, operand1: int | float, operand2: int | float):
         if not valid_numbers(operand1) or not valid_numbers(operand2):
             return {"error": "Operand exceeds the supported numerical range."}
         
-        try:
-            num1 = operand1
-            num2 = operand2
-        except (TypeError, ValueError, OverflowError):
-            return {"error": "Invalid operands provided."}
+        num1 = operand1
+        num2 = operand2
         
         if not isfinite(num1) or not isfinite(num2):
             return {"error": "Values cannot be 'NaN' or 'infinity'."}
@@ -69,7 +64,7 @@ def weather(city):
     if city is None or not isinstance(city, str) or not city.strip():
         return error("city name is empty or invalid.")
     try:
-        response = requests.api.get(
+        response = requests.get(
             url="https://api.weatherapi.com/v1/current.json",
             params={
                 "key":weatherapi_key, 

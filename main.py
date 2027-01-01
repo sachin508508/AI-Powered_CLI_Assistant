@@ -1,6 +1,6 @@
 from models import get_response
 from conversation import conversation
-from config import validate_APIs, welcome_message, started_message, NOT_STARTED, RUNNING
+from config import validate_APIs, print_conversation, welcome_message, started_message, NOT_STARTED, RUNNING, session_rules
 import sys
 
 
@@ -64,7 +64,7 @@ while True:
             session = list(conversation)
             print("Bot: New session created successfully!\n")
         elif command == "/printconv":
-            print(session)
+            print_conversation(session)
         elif command == "/help":
             print("Bot: Application Rules:\n"
                   "/restart   - Reset the current session and start a new conversation.\n"
@@ -72,15 +72,7 @@ while True:
                   "/help      - Display available commands.\n"
                   "/printconv - Display the current conversation history.\n")
         elif command == "/rules":
-            print("Bot: Session Rules:\n"
-     "1. Enter your queries as normal text.\n"
-    "2. The assistant can use available tools (Calculator and Weather).\n"
-    "3. Maximum 7 user requests per session.\n"
-    "4. Maximum 5 LLM calls per request.\n"
-    "5. Maximum 4 tool executions per request.\n"
-    "6. Use '/restart' to reset the conversation and limits.\n"
-    "7. Use '/printconv' to view conversation history.\n"
-    "8. Use '/exit' to close the application.\n")
+            print(f"Bot: {session_rules}")
         elif command.startswith("/"):
             print("Bot: Invalid command. Available commands: '/exit', '/restart', '/printconv' and '/help'.\n")
         else:
